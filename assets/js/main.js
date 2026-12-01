@@ -7,8 +7,9 @@
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const coarsePointer = window.matchMedia('(pointer: coarse)');
   const colors = ['56,189,248', '37,99,235', '96,165,250'];
-  const pointer = { x: -2000, y: -2000, targetX: -2000, targetY: -2000, active: false, lastRipple: 0, lastRippleX: null, lastRippleY: null };
+  const pointer = { x: -2000, y: -2000, targetX: -2000, targetY: -2000, active: false, influence: 0, lastRipple: 0, lastRippleX: null, lastRippleY: null };
   const trailPointer = { x: null, y: null };
+  let activeTouchId = null;
   const ripples = [];
   const trail = [];
   let width = 0;
@@ -60,12 +61,12 @@
         dy += Math.sin(angle) * force;
       }
     }
-    if (pointer.active && !coarsePointer.matches) {
+    if (pointer.influence > .01) {
       const px = x - pointer.x;
       const py = y - pointer.y;
       const distance = Math.hypot(px, py);
       if (distance < 210 && distance > 0) {
-        const bend = (1 - distance / 210) * 11;
+        const bend = (1 - distance / 210) * 11 * pointer.influence;
         dx += px / distance * bend;
         dy += py / distance * bend;
       }
@@ -110,10 +111,10 @@
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, width, height);
 
-    if (pointer.active && !coarsePointer.matches) {
+    if (pointer.influence > .01) {
       const glow = ctx.createRadialGradient(pointer.x, pointer.y, 0, pointer.x, pointer.y, 230);
-      glow.addColorStop(0, 'rgba(56,189,248,0.11)');
-      glow.addColorStop(.42, 'rgba(37,99,235,0.055)');
+      glow.addColorStop(0, `rgba(56,189,248,${.11 * pointer.influence})`);
+      glow.addColorStop(.42, `rgba(37,99,235,${.055 * pointer.influence})`);
       glow.addColorStop(1, 'rgba(37,99,235,0)');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, width, height);
@@ -139,12 +140,12 @@
         if (p.x > width + 12) p.x = -12;
         if (p.y < -12) p.y = height + 12;
         if (p.y > height + 12) p.y = -12;
-        if (!coarsePointer.matches && pointer.active) {
+        if (pointer.influence > .01) {
           const dx = p.x - pointer.x;
           const dy = p.y - pointer.y;
           const distance = Math.hypot(dx, dy);
           if (distance < 155 && distance > 0) {
-            const force = (1 - distance / 155) * .7;
+            const force = (1 - distance / 155) * .7 * pointer.influence;
             p.x += dx / distance * force;
             p.y += dy / distance * force;
           }
@@ -160,18 +161,19 @@
         const b = points[j];
         const distance = Math.hypot(a.x - b.x, a.y - b.y);
         if (distance > 158) continue;
-        const nearCursor = pointer.active && Math.hypot((a.x + b.x) / 2 - pointer.x, (a.y + b.y) / 2 - pointer.y) < 225;
-        const opacity = (1 - distance / 158) * (nearCursor ? .38 : .23);
+        const nearCursor = pointer.influence > .01 && Math.hypot((a.x + b.x) / 2 - pointer.x, (a.y + b.y) / 2 - pointer.y) < 225;
+        const opacity = (1 - distance / 158) * (nearCursor ? .23 + .15 * pointer.influence : .23);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
         ctx.strokeStyle = `rgba(96,165,250,${opacity})`;
-        ctx.lineWidth = nearCursor ? .95 : .7;
+        ctx.lineWidth = nearCursor ? .7 + .25 * pointer.influence : .7;
         ctx.stroke();
       }
     }
     for (const { p, x, y } of points) {
-      const nearCursor = pointer.active && Math.hypot(x - pointer.x, y - pointer.y) < 210;
-      ctx.beginPath(); ctx.arc(x, y, p.radius + (nearCursor ? .55 : 0), 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${p.color},${(nearCursor ? .9 : .68) + (staticFrame ? 0 : Math.sin(p.phase + t * .001) * .075)})`;
+      const nearCursor = pointer.influence > .01 && Math.hypot(x - pointer.x, y - pointer.y) < 210;
+      ctx.beginPath(); ctx.arc(x, y, p.radius + (nearCursor ? .55 * pointer.influence : 0), 0, Math.PI * 2);
+      const alpha = nearCursor ? .68 + .22 * pointer.influence : .68;
+      ctx.fillStyle = `rgba(${p.color},${alpha + (staticFrame ? 0 : Math.sin(p.phase + t * .001) * .075)})`;
       ctx.fill();
     }
 
@@ -203,6 +205,7 @@
     frame = requestAnimationFrame(animate);
     if (time - lastFrame < 33) return;
     lastFrame = time;
+    pointer.influence += ((pointer.active ? 1 : 0) - pointer.influence) * .12;
     pointer.x += (pointer.targetX - pointer.x) * .09;
     pointer.y += (pointer.targetY - pointer.y) * .09;
     while (ripples.length && time - ripples[0].time > 1500) ripples.shift();
@@ -218,19 +221,18 @@
     frame = 0;
   };
   const updateMotion = () => {
-    stop(); trail.length = 0; draw(0, true);
+    stop(); trail.length = 0; pointer.active = false; pointer.influence = 0; activeTouchId = null; trailPointer.x = null; trailPointer.y = null; draw(0, true);
     if (!reducedMotion.matches) start();
   };
 
-  window.addEventListener('pointermove', (event) => {
-    if (coarsePointer.matches || reducedMotion.matches) return;
-    const x = event.clientX; const y = event.clientY;
+  const movePointer = (x, y, smooth = false) => {
     if (!pointer.active) {
       pointer.x = pointer.targetX = x; pointer.y = pointer.targetY = y;
       pointer.lastRippleX = x; pointer.lastRippleY = y;
       trailPointer.x = x; trailPointer.y = y;
     }
     pointer.targetX = x; pointer.targetY = y; pointer.active = true;
+    if (!smooth) pointer.influence = 1;
     const dx = x - trailPointer.x; const dy = y - trailPointer.y;
     const distance = Math.hypot(dx, dy);
     if (distance > 3) {
@@ -259,10 +261,37 @@
     }
     const trailLimit = coarsePointer.matches ? 42 : 130;
     if (trail.length > trailLimit) trail.splice(0, trail.length - trailLimit);
+  };
+
+  window.addEventListener('pointermove', (event) => {
+    if (event.pointerType === 'touch' || coarsePointer.matches || reducedMotion.matches) return;
+    movePointer(event.clientX, event.clientY);
   }, { passive: true });
   window.addEventListener('pointerleave', () => {
+    if (activeTouchId !== null) return;
     pointer.active = false; trailPointer.x = null; trailPointer.y = null;
   }, { passive: true });
+  window.addEventListener('touchstart', (event) => {
+    if (reducedMotion.matches || activeTouchId !== null || !event.changedTouches.length) return;
+    const touch = event.changedTouches[0];
+    activeTouchId = touch.identifier;
+    movePointer(touch.clientX, touch.clientY, true);
+  }, { passive: true });
+  window.addEventListener('touchmove', (event) => {
+    if (reducedMotion.matches || activeTouchId === null) return;
+    const touch = Array.from(event.touches).find((item) => item.identifier === activeTouchId);
+    if (touch) movePointer(touch.clientX, touch.clientY, true);
+  }, { passive: true });
+  const releaseTouch = (event) => {
+    if (activeTouchId === null) return;
+    const ended = Array.from(event.changedTouches).some((touch) => touch.identifier === activeTouchId);
+    if (!ended) return;
+    activeTouchId = null;
+    pointer.active = false;
+    trailPointer.x = null; trailPointer.y = null;
+  };
+  window.addEventListener('touchend', releaseTouch, { passive: true });
+  window.addEventListener('touchcancel', releaseTouch, { passive: true });
   window.addEventListener('resize', resize, { passive: true });
   document.addEventListener('visibilitychange', () => document.hidden ? stop() : start());
   if (reducedMotion.addEventListener) reducedMotion.addEventListener('change', updateMotion);
