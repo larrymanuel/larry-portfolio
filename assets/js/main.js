@@ -328,3 +328,27 @@
 
 
 
+
+
+(() => {
+  const button = document.querySelector(".scroll-to-top");
+  if (!button) return;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const threshold = 320;
+  let updateQueued = false;
+  const updateVisibility = () => {
+    if (updateQueued) return;
+    updateQueued = true;
+    window.requestAnimationFrame(() => {
+      updateQueued = false;
+      button.hidden = window.scrollY <= threshold;
+    });
+  };
+  window.addEventListener("scroll", updateVisibility, { passive: true });
+  window.addEventListener("resize", updateVisibility, { passive: true });
+  button.addEventListener("click", () => {
+    if (reducedMotion.matches) window.scrollTo(0, 0);
+    else window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+  updateVisibility();
+})();
